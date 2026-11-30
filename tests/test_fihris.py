@@ -153,6 +153,14 @@ def test_fit_keeps_whole_chunks_within_budget():
     assert len(fit(hits, 8000)) == 2
 
 
+def test_missing_fonts_are_named_without_a_path():
+    from fihris.ingest.extract import missing_font_names
+
+    Row = dataclasses.make_dataclass("Row", ["font", "version"])
+    assert missing_font_names([Row("Noto Naskh Arabic", "2.0"), Row("Amiri", None)]) == (
+        "Noto Naskh Arabic 2.0; Amiri")
+
+
 def test_principal_cannot_widen_itself():
     assert Principal.for_groups(["board"], pilot_mode=True).allowed == frozenset({EVERYONE})
     assert EVERYONE in Principal.for_groups([], pilot_mode=False).allowed

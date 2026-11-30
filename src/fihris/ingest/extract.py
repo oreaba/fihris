@@ -57,6 +57,12 @@ def _read_pdf_output(folder: Path) -> list[PageRow]:
     return rows
 
 
+def missing_font_names(rows) -> str:
+    """The fonts a PDF needs and the fonts folder lacks, as "Name version; Name version". Font
+    names only: no server path, nothing from the document."""
+    return "; ".join(f"{r.font} {r.version}" if r.version else r.font for r in rows)
+
+
 def _run_pdf(path: Path, out: Path, endpoints: Endpoints, engine: str,
              pages: set[int] | None = None) -> Path:
     from pdf_ar.extract import MissingFontsError, Options, run
@@ -69,8 +75,7 @@ def _run_pdf(path: Path, out: Path, endpoints: Endpoints, engine: str,
     try:
         run(path, options)
     except MissingFontsError as error:
-        raise ExtractionError(f"missing_fonts: {len(error.rows)} font(s) missing or a different "
-                              f"version; see {out / 'fonts_report.csv'}") from error
+        raise ExtractionError("missing_fonts: " + missing_font_names(error.rows)) from error
     reports = sorted(out.rglob("report.json"))
     if not reports:
         raise ExtractionError("extraction_failed: no report written")
