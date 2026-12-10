@@ -858,7 +858,7 @@ def test_server_translator_sends_the_cards_prompt_greedy(monkeypatch):
 
     sent = []
 
-    def post(url, body, timeout):
+    def post(url, body, timeout, key=""):
         sent.append((url, body))
         return {"choices": [{"message": {"content": "  كم يوما؟ \n"}}]}
 
@@ -874,6 +874,44 @@ def test_server_translator_sends_the_cards_prompt_greedy(monkeypatch):
     assert prompt.endswith("\n\nHow many days?")
     translator.translate("كم يوما؟", "ar")
     assert "into English." in sent[1][1]["messages"][0]["content"]
+
+
+def test_a_models_key_goes_to_the_model_servers_as_a_bearer_token(monkeypatch):
+    import json
+    import urllib.error
+
+    from fihris import clients
+
+    sent = []
+
+    class Reply:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return json.dumps({"data": [{"index": 0, "embedding": [3.0, 4.0]}]}).encode()
+
+    def urlopen(request, timeout):
+        sent.append((request.full_url, request.get_header("Authorization")))
+        return Reply()
+
+    monkeypatch.setattr(clients.urllib.request, "urlopen", urlopen)
+    gateway = Endpoints(embed_url="http://gateway:4000/vllm", models_key="sk-test")
+    assert "sk-test" not in repr(gateway)
+    assert np.allclose(clients.EmbeddingClient(gateway).embed(["x"]), [[0.6, 0.8]])
+    assert clients.EmbeddingClient(gateway).healthy()
+    clients.EmbeddingClient(Endpoints()).embed(["x"])
+    assert sent == [("http://gateway:4000/vllm/v1/embeddings", "Bearer sk-test")] * 2 + [
+        ("http://127.0.0.1:8100/v1/embeddings", None)]
+
+    def refused(request, timeout):
+        raise urllib.error.URLError("refused")
+
+    monkeypatch.setattr(clients.urllib.request, "urlopen", refused)
+    assert not clients.EmbeddingClient(gateway).healthy()
 
 
 def test_pgvector_needs_postgresql_and_a_known_store(tmp_path):

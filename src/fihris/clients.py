@@ -1,6 +1,8 @@
 """Clients for the model servers (OpenAI-compatible, such as vLLM) and the opus-mt translators.
 
-They are only clients: nothing here starts, stops or reconfigures a server.
+They are only clients: nothing here starts, stops or reconfigures a server. With
+``FIHRIS_MODELS_KEY`` set, every request carries it as a bearer token, as a gateway in front of
+the servers (such as LiteLLM's vLLM pass-through, ``<gateway>/vllm``) requires.
 
 - embeddings: ``/v1/embeddings``, vectors normalised to unit length;
 - reranking: token IDs from the reranker's own tokenizer, sent to ``/classify``, scored by the
@@ -49,9 +51,11 @@ class Translate(Protocol):
     def translate(self, text: str, source_lang: str) -> str: ...
 
 
-def _post(url: str, body: dict, timeout: float) -> dict:
-    request = urllib.request.Request(url, data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json"})
+def _post(url: str, body: dict, timeout: float, key: str = "") -> dict:
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    request = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read())
 
@@ -69,15 +73,25 @@ def snapshot(repo: str, revision: str | None = None,
 class EmbeddingClient:
     def __init__(self, endpoints: Endpoints, model: str = PINNED.embedder_served):
         self.url, self.model, self.timeout = endpoints.embed_url, model, endpoints.timeout_s
+        self.key = endpoints.models_key
 
     def embed(self, texts: Sequence[str], truncate: int | None = None) -> np.ndarray:
         body: dict = {"model": self.model, "input": list(texts)}
         if truncate:
             body["truncate_prompt_tokens"] = truncate
-        data = sorted(_post(f"{self.url}/v1/embeddings", body, self.timeout)["data"],
+        data = sorted(_post(f"{self.url}/v1/embeddings", body, self.timeout, self.key)["data"],
                       key=lambda r: r["index"])
         vectors = np.array([row["embedding"] for row in data], dtype=np.float32)
         return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+
+    def healthy(self, timeout: float = 5.0) -> bool:
+        """One word embedded: a gateway does not pass a server's ``/health`` through."""
+        try:
+            reply = _post(f"{self.url}/v1/embeddings", {"model": self.model, "input": ["ok"]},
+                          timeout, self.key)
+        except (OSError, ValueError):
+            return False
+        return bool(reply.get("data"))
 
 
 def reranker_tokenizer() -> Path:
@@ -101,6 +115,7 @@ class RerankClient:
         from transformers import AutoTokenizer
 
         self.url, self.model, self.timeout = endpoints.rerank_url, model, endpoints.timeout_s
+        self.key = endpoints.models_key
         self.tokenizer = AutoTokenizer.from_pretrained(tokenizer_path or reranker_tokenizer())
 
     def inputs(self, pairs: Sequence[tuple[str, str]]) -> list[list[int]]:
@@ -111,8 +126,18 @@ class RerankClient:
         if not pairs:
             return []
         data = _post(f"{self.url}/classify", {"model": self.model, "input": self.inputs(pairs)},
-                     self.timeout)["data"]
+                     self.timeout, self.key)["data"]
         return [row["probs"][0] for row in sorted(data, key=lambda row: row["index"])]
+
+    def healthy(self, timeout: float = 5.0) -> bool:
+        """One pair scored: a gateway does not pass a server's ``/health`` through."""
+        try:
+            reply = _post(f"{self.url}/classify",
+                          {"model": self.model, "input": self.inputs([("ok", "ok")])}, timeout,
+                          self.key)
+        except (OSError, ValueError):
+            return False
+        return bool(reply.get("data"))
 
 
 class GpuMemoryError(RuntimeError):
@@ -309,14 +334,14 @@ class ServerTranslator:
 
     def __init__(self, endpoints: Endpoints):
         self.url, self.model = endpoints.translate_url, endpoints.translate_model
-        self.timeout = endpoints.timeout_s
+        self.timeout, self.key = endpoints.timeout_s, endpoints.models_key
 
     def translate(self, text: str, source_lang: str) -> str:
         prompt = SERVER_TRANSLATION["prompt"].format(
             target=SERVER_TRANSLATION["target"][source_lang], text=text)
         body = {"model": self.model, "messages": [{"role": "user", "content": prompt}],
                 **SERVER_TRANSLATION["sampling"]}
-        reply = _post(f"{self.url}/v1/chat/completions", body, self.timeout)
+        reply = _post(f"{self.url}/v1/chat/completions", body, self.timeout, self.key)
         return reply["choices"][0]["message"]["content"].strip()
 
 

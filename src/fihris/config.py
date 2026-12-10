@@ -96,6 +96,8 @@ class Endpoints:
     embed_url: str = "http://127.0.0.1:8100"
     rerank_url: str = "http://127.0.0.1:8101"
     answer_url: str = "http://127.0.0.1:8000"
+    # Sent as a bearer token to every model server, for a gateway such as LiteLLM. Empty: none.
+    models_key: str = field(default="", repr=False)
     qdrant_host: str = "127.0.0.1"
     qdrant_port: int = 6333
     qdrant_grpc_port: int = 6334
@@ -122,6 +124,7 @@ class Endpoints:
             embed_url=env("FIHRIS_EMBED_URL", base.embed_url),
             rerank_url=env("FIHRIS_RERANK_URL", base.rerank_url),
             answer_url=env("FIHRIS_ANSWER_URL", base.answer_url),
+            models_key=env("FIHRIS_MODELS_KEY", base.models_key),
             qdrant_host=env("FIHRIS_QDRANT_HOST", base.qdrant_host),
             qdrant_port=int(env("FIHRIS_QDRANT_PORT", base.qdrant_port)),
             qdrant_grpc_port=int(env("FIHRIS_QDRANT_GRPC_PORT", base.qdrant_grpc_port)),
